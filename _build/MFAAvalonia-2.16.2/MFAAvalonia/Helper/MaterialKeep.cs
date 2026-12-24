@@ -192,41 +192,34 @@ public sealed class MaterialKeep
         _ => e.Task,
     };
 
-    /// <summary>按任务类型构造 pipeline_override（节点名与 interface.json 各 option cases 同源）。
-    /// ★ 引擎 repeat 是「额外重复次数」：总刷取次数 = repeat + 1。</summary>
+    /// <summary>按任务类型构造 pipeline_override（节点名与字段形状和 interface.json 各
+    /// option cases 同源：OCR expected 用字符串、repeat 用数字）。
+    /// ★ 引擎 repeat 是「额外重复次数」：总刷取次数 = repeat + 1。
+    /// ★ 必须结构化序列化——此前字符串 Trim('{','}') 会把内层收括号一并剥掉，拼出嵌套烂 JSON，
+    /// 引擎 failed to parse，任务 0 秒失败。</summary>
     private static string BuildOverride(WarehouseData.CatalogEntry e, int runs)
     {
-        var parts = new List<string>();
         var repeat = Math.Max(runs - 1, 0);
+        var nodes = new Dictionary<string, Dictionary<string, object>>();
         switch (e.Task)
         {
             case "VF_刷活动关":
-            {
-                var lv = e.Params.GetValueOrDefault("关卡名", "01");
-                parts.Add($"{{\"VF_刷活动关_04\":{{\"expected\":\"{lv}\"}}}}");
-                parts.Add($"{{\"VF_刷活动关_03_Hit\":{{\"expected\":\"{lv}\"}}}}");
-                parts.Add($"{{\"VF_刷活动关_07\":{{\"repeat\":{repeat}}}}}");
+                nodes["VF_刷活动关_04"] = new() { ["expected"] = e.Params.GetValueOrDefault("关卡名", "01") };
+                nodes["VF_刷活动关_03_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("关卡名", "01") };
+                nodes["VF_刷活动关_07"] = new() { ["repeat"] = repeat };
                 break;
-            }
             case "VF_清体力":
-            {
-                var t = e.Params.GetValueOrDefault("类型", "");
-                parts.Add("{\"VF_清体力_25_Hit\":{\"expected\":\"考核\"}}");
-                parts.Add($"{{\"VF_清体力_30_Hit\":{{\"expected\":\"{t}\"}}}}");
-                parts.Add($"{{\"VF_清体力_32_Hit\":{{\"expected\":\"{t}\"}}}}");
-                parts.Add($"{{\"VF_清体力_33_Hit\":{{\"expected\":\"{e.Params.GetValueOrDefault("关卡", "01")}\"}}}}");
-                parts.Add($"{{\"VF_清体力_07\":{{\"repeat\":{repeat}}}}}");
+                nodes["VF_清体力_25_Hit"] = new() { ["expected"] = "考核" };
+                nodes["VF_清体力_30_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("类型", "") };
+                nodes["VF_清体力_32_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("类型", "") };
+                nodes["VF_清体力_33_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("关卡", "01") };
+                nodes["VF_清体力_07"] = new() { ["repeat"] = repeat };
                 break;
-            }
             case "VF_实验室":
-            {
-                parts.Add($"{{\"VF_实验室_08\":{{\"repeat\":{repeat}}}}}");
+                nodes["VF_实验室_08"] = new() { ["repeat"] = repeat };
                 break;
-            }
         }
-        // 合并成单对象（各节点键不同，字符串拼接安全）
-        var inner = string.Join(",", parts.Select(p => p.Trim('{', '}')));
-        return "{" + inner + "}";
+        return System.Text.Json.JsonSerializer.Serialize(nodes);
     }
 
     /// <summary>主队列 tasker 上同步跑一条引擎任务链（编排期间引擎空闲，直接复用）。
