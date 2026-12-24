@@ -195,6 +195,10 @@ public sealed class MaterialKeep
     /// <summary>按任务类型构造 pipeline_override（节点名与字段形状和 interface.json 各
     /// option cases 同源：OCR expected 用字符串、repeat 用数字）。
     /// ★ 引擎 repeat 是「额外重复次数」：总刷取次数 = repeat + 1。
+    /// ★ repeat:0 会让引擎「node not completed」直接中止任务（v5.14.2 实测，interface 的
+    ///   次数选项也只发 1~9）；repeat 省略又等于默认 1（+ 被点一次，次数变 2）——
+    ///   所以 runs=1 时把次数节点覆盖成 DoNothing（跳过 + 但保持链路），≥2 才下发 repeat。
+    /// ★ 实验室 08 是 DoNothing 等待节点（次数在 08_Hit 链内自管），不下发任何覆盖。
     /// ★ 必须结构化序列化——此前字符串 Trim('{','}') 会把内层收括号一并剥掉，拼出嵌套烂 JSON，
     /// 引擎 failed to parse，任务 0 秒失败。</summary>
     private static string BuildOverride(WarehouseData.CatalogEntry e, int runs)
@@ -206,17 +210,18 @@ public sealed class MaterialKeep
             case "VF_刷活动关":
                 nodes["VF_刷活动关_04"] = new() { ["expected"] = e.Params.GetValueOrDefault("关卡名", "01") };
                 nodes["VF_刷活动关_03_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("关卡名", "01") };
-                nodes["VF_刷活动关_07"] = new() { ["repeat"] = repeat };
+                nodes["VF_刷活动关_07"] = repeat >= 1
+                    ? new() { ["repeat"] = repeat }
+                    : new() { ["action"] = "DoNothing" };   // 单局：别点 +，默认次数 1 正好
                 break;
             case "VF_清体力":
                 nodes["VF_清体力_25_Hit"] = new() { ["expected"] = "考核" };
                 nodes["VF_清体力_30_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("类型", "") };
                 nodes["VF_清体力_32_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("类型", "") };
                 nodes["VF_清体力_33_Hit"] = new() { ["expected"] = e.Params.GetValueOrDefault("关卡", "01") };
-                nodes["VF_清体力_07"] = new() { ["repeat"] = repeat };
-                break;
-            case "VF_实验室":
-                nodes["VF_实验室_08"] = new() { ["repeat"] = repeat };
+                nodes["VF_清体力_07"] = repeat >= 1
+                    ? new() { ["repeat"] = repeat }
+                    : new() { ["action"] = "DoNothing" };   // 同上
                 break;
         }
         return System.Text.Json.JsonSerializer.Serialize(nodes);
