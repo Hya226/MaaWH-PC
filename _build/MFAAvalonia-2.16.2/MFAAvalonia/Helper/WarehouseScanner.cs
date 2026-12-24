@@ -184,7 +184,7 @@ public sealed class WarehouseScanner
         var hits = new List<(string Name, float Score, int CardX, int Gy)>();
         var newOnes = 0;
         var dstW = (int)(StripW * SampleScale);          // 53
-        var dstH = (ScanBottom - StripTop) * (int)SampleScale; // 280
+        var dstH = (int)((ScanBottom - StripTop) * SampleScale); // 280（★先乘后取整；此前 (int)SampleScale=0 导致竖带 0 高、全页 0 命中）
 
         for (var c = 0; c < Cols; c++)
         {
