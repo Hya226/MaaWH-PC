@@ -73,6 +73,9 @@ public partial class WaiQinToolViewModel : ObservableObject
 {
     private CancellationTokenSource? _cts;
 
+    /// <summary>最近一次扫描实例（异常中止时取部分结果用）</summary>
+    private WaiQinScan? _scan;
+
     public WaiQinToolViewModel()
     {
         CopyResultCommand = new RelayCommand(CopyResult);
@@ -150,6 +153,17 @@ public partial class WaiQinToolViewModel : ObservableObject
         catch (WaiQinScan.ScanException ex)
         {
             StatusText = "失败";
+            // 异常中止也把已扫到的部分结果摆上面板（扫描没走完，「未出现」≠真缺失）
+            if (_scan is { } s && s.RosterCount > 0)
+            {
+                var missing = s.MissingSoFar();
+                Result = new ToolResultView
+                {
+                    Summary = $"扫描中止：名单 {s.RosterCount} 条 · 中止前确认出现 {s.SeenCount} 条 · 余 {missing.Count} 条未核验",
+                    Missing = [.. missing.Select((e, i) => $"{i + 1}. {e.Display()}")],
+                    ExportNote = "以上是中止前的部分结果，未核验 ≠ 真缺失；中止原因见日志与弹窗",
+                };
+            }
             LoggerHelper.Error($"外勤见闻识别失败：{ex.Message}");
             ToastHelper.Error("外勤见闻识别", ex.Message);
         }
@@ -199,6 +213,7 @@ public partial class WaiQinToolViewModel : ObservableObject
                 else
                     LoggerHelper.Info(msg);
             });
+        _scan = scan;
         return await Task.Run(() => scan.RunAsync(ct), ct);
     }
 

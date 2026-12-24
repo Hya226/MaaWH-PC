@@ -27,7 +27,9 @@ public enum WaiLogLevel
 /// 最近邻）→ 命中置 1（内存 Set，任务结束丢弃，每次运行从全 0 开始）→ 点 (1161,352) 翻页。
 /// 终止：本页两个名字与上一页完全一致累计 3 次（= 翻到底/点击失效）；最后一页只有左
 /// 记录（名单奇数条时的常态）按「右框空白 + 左框同一条目连续 3 次」同样正常收尾。
-/// 兜底：连续 3 页识别不完整（两框都失败/左框失败）判 OCR/页面异常退出；MAX_PAGES 防死循环。
+/// 名单外末页：连续两页 OCR 原文完全一致（翻页点击已无效）但条目匹配不到名单——是游戏
+/// 新增见闻而名单未更新，按最后一页正常收尾出报告（日志提醒补名单），不再判异常中止。
+/// 兜底：连续 3 页识别不完整且页面有变化（两框都失败/左框失败）判 OCR/页面异常退出；MAX_PAGES 防死循环。
 /// 结束输出名单中本轮没出现的条目（带器者括注）到日志 + logs/waiqin_missing.txt。
 ///
 /// 名单在发行包 assets/waiqin/roster.json（对应手机端 assets 同名文件）；坐标全部
@@ -70,6 +72,17 @@ public sealed class WaiQinScan
 
     private List<Entry> _roster = [];
     private List<string> _normNames = [];
+    private readonly HashSet<int> _seen = [];
+
+    /// <summary>名单条数（RunAsync 加载名单后有效；中止后的部分报告用）</summary>
+    public int RosterCount => _roster.Count;
+
+    /// <summary>中止前已确认出现的条目数</summary>
+    public int SeenCount => _seen.Count;
+
+    /// <summary>中止时名单中还没出现的条目（扫描没走完，≠真缺失）</summary>
+    public List<Entry> MissingSoFar() =>
+        _roster.Select((e, i) => (e, i)).Where(p => !_seen.Contains(p.i)).Select(p => p.e).ToList();
 
     public WaiQinScan(Func<MaaController?> controllerGetter, OcrEngine ocr, Action<string, WaiLogLevel> onLog)
     {
@@ -88,7 +101,7 @@ public sealed class WaiQinScan
     public async Task<ScanOutcome> RunAsync(CancellationToken ct)
     {
         LoadRoster();
-        var seen = new HashSet<int>();
+        _seen.Clear();
         _onLog($"外勤见闻识别：名单 {_roster.Count} 条，开始扫描当前见闻列表…", WaiLogLevel.Info);
 
         var prevL = -1;
@@ -99,6 +112,9 @@ public sealed class WaiQinScan
         // 与完整页的 prevL/prevR/matchRun 互斥维护（两种页面形态各自计各自的）
         var prevSingle = -1;
         var singleMatchRun = 0;
+        // 两框都失败页的 OCR 原文（判「同一未知末页重复出现」用）
+        var badLRaw = string.Empty;
+        var badRRaw = string.Empty;
         var pages = 0;
 
         while (true)
@@ -140,16 +156,25 @@ public sealed class WaiQinScan
                 }
             }
 
-            if (li >= 0) seen.Add(li);
-            if (ri >= 0) seen.Add(ri);
+            if (li >= 0) _seen.Add(li);
+            if (ri >= 0) _seen.Add(ri);
 
             if (li < 0 && ri < 0)
             {
-                if (seen.Count == 0)
+                if (_seen.Count == 0)
                 {
                     throw new ScanException(
                         $"首页两框都匹配不到名单内见闻——请确认已停在【外勤见闻】列表页；" +
                         $"若确认在页，则是名单缺新见闻（识别原文：左「{lraw}」右「{rraw}」）");
+                }
+                // 连续两页 OCR 原文完全一致 = 翻页点击已无效（到底了），只是末页条目不在
+                // 名单内（游戏新增见闻）——按最后一页正常收尾出报告，日志提醒补名单
+                if ((lraw.Length > 0 || rraw.Length > 0) && lraw == badLRaw && rraw == badRRaw)
+                {
+                    _onLog($"第 {pages} 页与上一页相同且条目不在名单（「{(lraw.Length > 0 ? lraw : rraw)}」），翻页无变化" +
+                           "——已到最后一页，扫描收尾；该见闻是名单外新条目，请补进 assets/waiqin/roster.json（手机端同名文件）",
+                        WaiLogLevel.Warn);
+                    break;
                 }
                 badRun++;
                 if (badRun >= BadPagesToAbort)
@@ -158,6 +183,7 @@ public sealed class WaiQinScan
                 }
                 _onLog($"第 {pages} 页两框都识别失败（左「{lraw}」右「{rraw}」），跳过继续（{badRun}/{BadPagesToAbort}）", WaiLogLevel.Warn);
                 prevL = -1; prevR = -1; matchRun = 0; prevSingle = -1;
+                badLRaw = lraw; badRRaw = rraw;
             }
             else if (li < 0)
             {
@@ -170,6 +196,7 @@ public sealed class WaiQinScan
                 }
                 _onLog($"第 {pages} 页左框识别失败（右「{rraw}」），本页不计重合，继续（{badRun}/{BadPagesToAbort}）", WaiLogLevel.Warn);
                 prevL = -1; prevR = -1; matchRun = 0; prevSingle = -1;
+                badLRaw = badRRaw = string.Empty;
             }
             else if (ri < 0)
             {
@@ -177,6 +204,7 @@ public sealed class WaiQinScan
                 // 左框连续命中同一条目（= 翻页点击已无效，到底了）即正常收尾，不计 badRun。
                 // 右侧若 OCR 出了字但匹配不上名单（rraw 非空），日志带上原文便于发现名单缺新见闻
                 badRun = 0;
+                badLRaw = badRRaw = string.Empty;
                 singleMatchRun = li == prevSingle ? singleMatchRun + 1 : 0;
                 prevSingle = li;
                 var rnote = rraw.Length == 0 ? "右侧无记录" : $"右侧「{rraw}」未匹配名单";
@@ -191,6 +219,7 @@ public sealed class WaiQinScan
             else
             {
                 badRun = 0;
+                badLRaw = badRRaw = string.Empty;
                 prevSingle = -1;
                 var same = li == prevL && ri == prevR;
                 if (same)
@@ -212,7 +241,7 @@ public sealed class WaiQinScan
             await Task.Delay(500, ct);   // 让翻页动画先跑起来，GrabStable 会等画面真正静止
         }
 
-        return Report(seen);
+        return Report(_seen);
     }
 
     // ---------------- 名单与匹配 ----------------
