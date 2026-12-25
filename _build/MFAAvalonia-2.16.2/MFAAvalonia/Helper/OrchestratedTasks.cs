@@ -25,12 +25,29 @@ public static class OrchestratedTasks
     /// 这两个 entry 在清单里，任务包 pipeline 无同名入口节点，必须走宿主编排）</summary>
     public static readonly HashSet<string> Entries = new() { "仓库识别", "智能刷材料" };
 
-    public static bool IsOrchestrated(string? entry) =>
-        entry != null && Entries.Contains(entry);
+    /// <summary>清单入口别名：任务列表【仓库识别】的 entry 是 VF_仓库识别（flow 编辑器
+    /// 产物，pipeline 里真实存在且只是导航链）——若只按 entry 匹配会漏掉编排、把它当
+    /// 普通任务跑成「纯导航 15 秒即完成」。按 任务名/入口 双路归一到编排名。</summary>
+    private static readonly Dictionary<string, string> EntryAlias = new(StringComparer.Ordinal)
+    {
+        ["VF_仓库识别"] = "仓库识别",
+    };
 
-    /// <summary>队列里的编排任务执行入口（返回引擎任务状态口径）</summary>
+    /// <summary>任务名或清单入口 → 编排名；未命中返回 null</summary>
+    public static string? Resolve(string? nameOrEntry)
+    {
+        if (nameOrEntry == null) return null;
+        if (Entries.Contains(nameOrEntry)) return nameOrEntry;
+        return EntryAlias.TryGetValue(nameOrEntry, out var canonical) ? canonical : null;
+    }
+
+    public static bool IsOrchestrated(string? nameOrEntry) => Resolve(nameOrEntry) != null;
+
+    /// <summary>队列里的编排任务执行入口（返回引擎任务状态口径）。entry 允许传任务名
+    /// 或清单入口（VF_ 别名内部归一）。</summary>
     public static async Task<MaaJobStatus> RunAsync(MaaProcessor proc, string entry, CancellationToken ct)
     {
+        entry = Resolve(entry) ?? entry;
         MaaJobStatus status;
         try
         {

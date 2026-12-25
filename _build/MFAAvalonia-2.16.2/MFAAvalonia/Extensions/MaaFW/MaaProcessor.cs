@@ -4346,11 +4346,12 @@ public class MaaProcessor
     {
         foreach (var task in taskAndParams)
         {
-            // 【宿主编排型任务】（仓库识别/智能刷材料）：清单 entry 在 pipeline 里没有
-            // 同名节点，引擎 post 必失败——改道宿主编排执行（手机端 QueueRunner 同款特判）
-            if (OrchestratedTasks.IsOrchestrated(task.Entry))
+            // 【宿主编排型任务】（仓库识别/智能刷材料）：任务名或清单入口命中即改道宿主
+            // 编排执行（手机端 QueueRunner 同款特判）。注意【仓库识别】的清单 entry 是
+            // VF_仓库识别（导航链节点名），只按 entry 匹配会漏——Resolve 双路归一。
+            var orchestratedEntry = OrchestratedTasks.Resolve(task.Name) ?? OrchestratedTasks.Resolve(task.Entry);
+            if (orchestratedEntry != null)
             {
-                var orchestratedEntry = task.Entry;
                 TaskQueue.Enqueue(CreateMaaFWTask(task.Name,
                     async () =>
                     {
