@@ -7,6 +7,7 @@
 每次启动 GUI 前跑一遍（启动 MaaWH-PC.bat 已带），保证与仓库定稿零漂移。
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -19,6 +20,21 @@ DST = ROOT / "interface.json"
 # 「QueueRunner 代码特判、pipeline 无入口节点」的任务，把名字加进来即可剔除。
 ORCHESTRATED_TASKS: set = set()
 
+# GitHub 更新源（壳「检查资源/资源更新/重新下载资源全量包」读取 Interface.Github；
+# 不写则设置页弹「当前资源暂不支持 GitHub」）。格式必须严格匹配
+# VersionChecker.GetRepoFromUrl 的正则：https://github.com/{owner}/{repo}
+GITHUB_URL = "https://github.com/Hya226/MaaWH-PC"
+
+
+def read_release_version() -> str:
+    """从 make_release.py 读 PC 发版版本号（单一事实源），作为 PC 版 interface.json
+    的 version——更新比较用它对 release tag（vX.Y.Z），若沿用任务包版本号会永远提示有新版。"""
+    text = (ROOT / "scripts" / "make_release.py").read_text(encoding="utf-8")
+    m = re.search(r'^VERSION\s*=\s*"([^"]+)"', text, re.M)
+    if not m:
+        raise RuntimeError("make_release.py 里找不到 VERSION")
+    return m.group(1)
+
 
 def main() -> int:
     data = json.loads(SRC.read_text(encoding="utf-8"))
@@ -30,6 +46,9 @@ def main() -> int:
     for g in data.get("group", []):
         if g.get("name") == "tools":
             g["label"] = "额外队列"
+    # GitHub 更新源 + PC 发版版本号（whmx/interface.json 不写这两项，手机端不受影响）
+    data["github"] = GITHUB_URL
+    data["version"] = read_release_version()
     data["description"] = (
         "MaaWH 的《物华弥新》任务包（PC 端：MaaFramework + MuMu 模拟器；"
         "与本机 E:\\MaaWH\\whmx 共享同一源，本文件由 scripts/sync_interface.py 生成，勿手改）"
