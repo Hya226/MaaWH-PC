@@ -2,9 +2,11 @@
 """
 从仓库 whmx（单一事实源，经 whmx 目录联接读取）生成 PC 版 interface.json。
 
-唯一差异：resource[].path 从 {PROJECT_DIR}（手机端布局，接口与 pipeline 同目录）
-改写为 {PROJECT_DIR}/whmx（PC 布局，接口在工程根、资源在联接目录里）。
-每次启动 GUI 前跑一遍（启动 MaaWH-PC.bat 已带），保证与仓库定稿零漂移。
+与 whmx/interface.json 的差异：resource[].path 从 {PROJECT_DIR}（手机端布局，接口与
+pipeline 同目录）改写为 {PROJECT_DIR}/whmx（PC 布局，接口在工程根、资源在联接目录里）；
+另注入 GitHub 更新源与 PC 发版版本号（手机端不读这两项）。
+本脚本用于开发期与打包时；启动 bat/vbs 每次跑的是同逻辑的 PowerShell 版
+scripts/sync_interface.ps1（它负责保留 github/version 两个字段），两者输出须一致。
 """
 import json
 import re
@@ -20,15 +22,15 @@ DST = ROOT / "interface.json"
 # 「QueueRunner 代码特判、pipeline 无入口节点」的任务，把名字加进来即可剔除。
 ORCHESTRATED_TASKS: set = set()
 
-# GitHub 更新源（壳「检查资源/资源更新/重新下载资源全量包」读取 Interface.Github；
-# 不写则设置页弹「当前资源暂不支持 GitHub」）。格式必须严格匹配
-# VersionChecker.GetRepoFromUrl 的正则：https://github.com/{owner}/{repo}
+# GitHub 更新源：壳「检查资源/资源更新/重新下载资源全量包」读 Interface.Github（缺失则
+# 弹「当前资源暂不支持 GitHub」）。格式必须严格匹配 VersionChecker.GetRepoFromUrl 的正则：
+# https://github.com/{owner}/{repo}
 GITHUB_URL = "https://github.com/Hya226/MaaWH-PC"
 
 
 def read_release_version() -> str:
-    """从 make_release.py 读 PC 发版版本号（单一事实源），作为 PC 版 interface.json
-    的 version——更新比较用它对 release tag（vX.Y.Z），若沿用任务包版本号会永远提示有新版。"""
+    """从 make_release.py 读 PC 发版版本号（单一事实源）。更新比较拿它与 release tag
+    （vX.Y.Z）对比——若沿用任务包版本号（whmx 自己的 0.2.x），发版后会永远提示有新版。"""
     text = (ROOT / "scripts" / "make_release.py").read_text(encoding="utf-8")
     m = re.search(r'^VERSION\s*=\s*"([^"]+)"', text, re.M)
     if not m:
@@ -46,7 +48,9 @@ def main() -> int:
     for g in data.get("group", []):
         if g.get("name") == "tools":
             g["label"] = "额外队列"
-    # GitHub 更新源 + PC 发版版本号（whmx/interface.json 不写这两项，手机端不受影响）
+    # GitHub 更新源 + PC 发版版本号（whmx/interface.json 不写这两项，手机端不受影响）。
+    # ★ 光有这两项只够「检查」：应用内更新还要求发布包过壳的校验（包内同时有 interface.json
+    # 和 resource/ 目录），否则下载后报「资源包缺少 interface.json」——见 make_release.py
     data["github"] = GITHUB_URL
     data["version"] = read_release_version()
     data["description"] = (

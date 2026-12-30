@@ -149,6 +149,8 @@ public partial class App : Application
             AppPaths.CleanupObsoleteExecutableBackups(
                 message => LoggerHelper.Info(message),
                 message => LoggerHelper.Warning(message));
+            // 应用内更新遗留的回滚目录（旧 exe/dll）在后台重试清理——旧进程退出后才能删
+            _ = AppPaths.CleanupUpdateRollbackDirectoriesAsync();
             AvaloniaXamlLoader.Load(this);
             LanguageHelper.Initialize();
             ConfigurationManager.Initialize();

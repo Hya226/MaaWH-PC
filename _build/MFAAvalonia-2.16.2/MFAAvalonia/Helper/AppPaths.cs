@@ -1,12 +1,15 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace MFAAvalonia.Helper;
 
 public static class AppPaths
 {
     private static bool _initialized;
+    // 本进程的启动时刻：清理更新回滚目录时用它区分「上一进程遗留的」和「本进程正在用的」
+    private static DateTime _initializedAtUtc = DateTime.UtcNow;
     private static string _configDirectory = string.Empty;
     private static string _logsDirectory = string.Empty;
     private static string _tempDirectory = string.Empty;
@@ -44,6 +47,7 @@ public static class AppPaths
         if (_initialized)
             return;
 
+        _initializedAtUtc = DateTime.UtcNow;
         DataRoot = InstallRoot;
         _configDirectory = ResolveConfigDirectory();
         _logsDirectory = ResolveLogsDirectory();
@@ -129,6 +133,64 @@ public static class AppPaths
         }
     }
 
+    /// <summary>
+    /// MaaWH-PC 补丁：清理应用内更新遗留的回滚目录 temp/temp_res/update_rollback_*。更新提交时旧进程
+    /// 还占用其中的旧 exe/dll 删不掉；重启后旧进程很快退出，所以在后台重试几轮再删。任务内部自行兜底，不向外抛。
+    /// </summary>
+    public static async Task CleanupUpdateRollbackDirectoriesAsync(int maxAttempts = 12, int delayMs = 5000)
+    {
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            int remaining;
+            try
+            {
+                // 只在首轮和末轮打印明细，避免删不掉的目录每次启动刷十几条警告
+                remaining = DeleteUpdateRollbackDirectories(verbose: attempt == 1 || attempt == maxAttempts);
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Warning($"清理更新回滚目录失败：原因={ex.Message}");
+                remaining = -1;
+            }
+            if (remaining == 0)
+                return;
+            try
+            {
+                await Task.Delay(delayMs);
+            }
+            catch
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>删除全部回滚目录，返回没能删掉的个数。只删本进程启动之前创建的——本进程里
+    /// 正在进行的更新事务也会建这种目录，不能误删它的回滚数据</summary>
+    private static int DeleteUpdateRollbackDirectories(bool verbose)
+    {
+        if (!Directory.Exists(TempResourceDirectory))
+            return 0;
+        var remaining = 0;
+        foreach (var dir in Directory.EnumerateDirectories(TempResourceDirectory, "update_rollback_*"))
+        {
+            if (Directory.GetCreationTimeUtc(dir) >= _initializedAtUtc)
+                continue;
+            try
+            {
+                Directory.Delete(dir, true);
+                LoggerHelper.Info($"已清理更新回滚目录：目录={dir}");
+            }
+            catch (Exception ex)
+            {
+                remaining++;
+                if (verbose)
+                    LoggerHelper.Warning($"清理更新回滚目录未完成（稍后重试）：目录={dir}，原因={ex.Message}");
+            }
+        }
+        return remaining;
+    }
+
     public static void CleanupObsoleteExecutableBackups(Action<string>? logInfo = null, Action<string>? logWarning = null)
     {
         try
@@ -147,6 +209,27 @@ public static class AppPaths
                 catch (Exception ex)
                 {
                     logWarning?.Invoke($"清理 backupMFA 文件失败：文件={backupFile}，原因={ex.Message}");
+                }
+            }
+
+            // MaaWH-PC 补丁：.NET 安装器从 v0.3.1 起移到 redist\。应用内更新是覆盖式写入，不会删除
+            // 旧版留在包根的安装器；而壳靠「MFAAvalonia.dll 同目录下的可执行文件」决定更新后重启谁，
+            // 包根多一个 exe 在部分文件系统上会被误认成主程序——所以这里顺手清掉旧副本
+            if (Directory.Exists(Path.Combine(InstallRoot, "redist"))
+                && Directory.GetFiles(Path.Combine(InstallRoot, "redist"), "windowsdesktop-runtime-*.exe", SearchOption.TopDirectoryOnly).Length > 0)
+            {
+                foreach (var staleInstaller in Directory.GetFiles(InstallRoot, "windowsdesktop-runtime-*.exe", SearchOption.TopDirectoryOnly))
+                {
+                    try
+                    {
+                        File.SetAttributes(staleInstaller, FileAttributes.Normal);
+                        File.Delete(staleInstaller);
+                        logInfo?.Invoke($"已清理旧版残留在包根的 .NET 安装器：文件={staleInstaller}");
+                    }
+                    catch (Exception ex)
+                    {
+                        logWarning?.Invoke($"清理包根旧 .NET 安装器失败：文件={staleInstaller}，原因={ex.Message}");
+                    }
                 }
             }
         }

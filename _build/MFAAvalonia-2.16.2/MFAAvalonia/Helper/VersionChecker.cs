@@ -959,6 +959,18 @@ public static class VersionChecker
             return;
         }
 
+        // MaaWH-PC 补丁：任务包目录 whmx 若是目录联接/符号链接（开发机布局 whmx -> E:\MaaWH\whmx），
+        // 应用内更新会穿过联接改写、删除联接指向的任务包单一事实源——在动任何文件之前拒绝
+        if (IsLinkDirectory(Path.Combine(AppPaths.DataRoot, "whmx")))
+        {
+            LoggerHelper.Warning($"已阻止应用内更新：任务包目录是目录联接（会改写联接指向的任务包），请手动更新。目录={Path.Combine(AppPaths.DataRoot, "whmx")}，更新包={originPath}");
+            Dismiss(sukiToast);
+            ToastHelper.Warn(LangKeys.Warning.ToLocalization(),
+                "任务包目录 whmx 是目录联接，已阻止应用内更新（会改写联接指向的任务包）；请手动更新", -1);
+            Instances.RootViewModel.SetUpdating(false);
+            return;
+        }
+
         var containsCoreApplicationFiles = ContainsCoreApplicationFiles(originPath);
         if (containsCoreApplicationFiles)
         {
@@ -3600,6 +3612,20 @@ public static class VersionChecker
         return fileName.Equals("interface.json", StringComparison.OrdinalIgnoreCase)
                || fileName.Equals("interface.jsonc", StringComparison.OrdinalIgnoreCase)
                || fileName.Equals("changes.json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>目录是否为目录联接/符号链接（MaaWH-PC 联接保护用）</summary>
+    private static bool IsLinkDirectory(string path)
+    {
+        try
+        {
+            var info = new DirectoryInfo(path);
+            return info.Exists && !string.IsNullOrEmpty(info.LinkTarget);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsCoreApplicationFile(string relativePath)
