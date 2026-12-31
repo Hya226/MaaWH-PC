@@ -80,10 +80,14 @@ NOTE = """MaaWH-PC —— 《物华弥新》PC 端自动化宿主
 - 额外队列：博物研学、冬谷竞赛等，在主页任务列表勾选运行
 
 【升级】
-- 在线升级（推荐）：「设置 → 版本更新」里点「检查资源」，有新版时点更新；或打开
+- 在线升级（推荐）：「设置 → 更新设置」里点「检查资源」，有新版时点更新；或打开
   「自动更新资源」，启动时自动完成。更新会下载整包、自动覆盖程序并重启，config/、
-  data/ 与首页布局保留。下载源保持 GitHub；代理设置在能直连或已开「系统代理」时
-  留空，否则填本地代理端口（如 127.0.0.1:7890）。Token 不用填
+  data/ 与首页布局保留
+- 下载源保持 GitHub。代理设置留空即跟随系统代理（能直连或已开「系统代理」时留空；
+  需要在壳里单独指定本地代理端口时才填，如 127.0.0.1:7890）
+- 若「检查资源」提示 rate limit exceeded：GitHub 对未登录请求按出口 IP 限流（每小时
+  60 次），多人共用的代理节点很常见。在「Token」里填一个 GitHub 个人访问令牌即可
+  （公开仓库不需要任何权限）；或稍后再试
 - 手动升级（备用）：先关闭 MaaWH，到 GitHub Releases 下载新版 zip，打开压缩包进入
   里面的 MaaWH-PC 文件夹，把全部内容复制到原安装目录（MaaWH.exe 所在目录）并选择
   替换。不要把压缩包直接解压到安装目录里——会多出一层 MaaWH-PC 子文件夹，启动的
@@ -136,7 +140,8 @@ def main() -> int:
         shutil.rmtree(STAGING)
     STAGING.mkdir(parents=True)
     for d in COPY_DIRS:
-        shutil.copytree(ROOT / d, STAGING / d)
+        # __pycache__ 是本地跑脚本产生的缓存，不进发布包
+        shutil.copytree(ROOT / d, STAGING / d, ignore=shutil.ignore_patterns("__pycache__"))
     for f in COPY_FILES:
         shutil.copy2(ROOT / f, STAGING / f)
 
